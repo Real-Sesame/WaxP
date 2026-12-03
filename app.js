@@ -35,20 +35,50 @@ const fresh = () => ({
   done: {},             // { 'YYYY-MM-DD': ['m0','e1', ...] }
   slots: {},            // { 'YYYY-MM-DD': { s: {'10:00':'free'|'full'}, checkedAt: iso, note: '', pick: 'HH:MM' } }
   cands: [],            // 직접 추가한 후보 날짜
+  skin: {},             // { 'YYYY-MM-DD': ['red','bump', ...] }
   settings: { interval: 28, product2: 'scrub', scrubDays: [1, 4], maskLeft: 2,
-              naverUrl: DEFAULT_URL, open: '10:00', close: '23:00', slotMin: 60 }
+              naverUrl: DEFAULT_URL, slotMin: 60,
+              hours: defaultHours(), closedDates: [],
+              theme: 'auto', notify: { on: true, morning: '08:00', evening: '22:00' } }
 });
+function defaultHours(open = '10:00', close = '23:00') { return Array.from({ length: 7 }, () => ({ off: false, open, close })); }
 let S;
 function load() {
   try { S = Object.assign(fresh(), JSON.parse(localStorage.getItem(KEY) || 'null') || {}); }
   catch { S = fresh(); }
-  S.settings = Object.assign(fresh().settings, S.settings || {});
+  const raw = S.settings || {};
+  S.settings = Object.assign(fresh().settings, raw);
+  if (!Array.isArray(raw.hours) || raw.hours.length !== 7) S.settings.hours = defaultHours(raw.open || '10:00', raw.close || '23:00');
+  S.settings.notify = Object.assign({ on: true, morning: '08:00', evening: '22:00' }, S.settings.notify || {});
+  if (!Array.isArray(S.settings.closedDates)) S.settings.closedDates = [];
+  if (!S.skin || typeof S.skin !== 'object') S.skin = {};
 }
-function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { alert('저장에 실패했어요: ' + e.message); } }
+function save() {
+  try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { alert('저장에 실패했어요: ' + e.message); }
+  queueNotify();
+}
+
+/* ---------- 되돌리기 ---------- */
+let undoSnap = null, toastTimer = null;
+function remember(label) {
+  undoSnap = JSON.stringify(S);
+  const t = document.getElementById('toast');
+  document.getElementById('toastMsg').textContent = label;
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.hidden = true; undoSnap = null; }, 6000);
+}
+function undo() {
+  if (!undoSnap) return;
+  S = JSON.parse(undoSnap); undoSnap = null;
+  document.getElementById('toast').hidden = true;
+  save(); renderAll();
+}
 
 /* ---------- 계산 ---------- */
 const waxList = () => Object.keys(S.waxes).sort();
 const isDrink = k => !!S.drinks[k];
+const isClosed = k => { const h = S.settings.hours[wd(k)]; return (h && h.off) || S.settings.closedDates.includes(k); };
 
 // 추천 왁싱일: 마지막 왁싱 + 간격. 술자리 전날·당일·이후 2일이 겹치면 가장 가까운 날로 이동 (21~35일 범위)
 function recommend(prev) {
@@ -61,17 +91,20 @@ function recommend(prev) {
   const clash = r => [-1, 0, 1, 2].filter(o => isDrink(addDays(r, o)));
   for (const g of gaps) {
     const r = addDays(prev, g);
-    if (clash(r).length === 0) {
+    if (clash(r).length === 0 && !isClosed(r)) {
       const moved = r !== base;
       let reason = `마지막 왁싱 후 ${g}일`;
       if (moved) {
-        const why = clash(base).map(o => addDays(base, o));
-        reason += ` · ${why.map(fmt).join(', ')} 술자리를 피해 ${fmt(base)}에서 옮김`;
+        const why = [];
+        if (isClosed(base)) why.push('휴무일');
+        const dr = clash(base).map(o => addDays(base, o));
+        if (dr.length) why.push(`술자리(${dr.map(fmt).join(', ')})`);
+        reason += ` · 원래 ${fmt(base)}인데 ${why.join('·')}을 피해 옮김`;
       }
       return { date: r, gap: g, moved, reason };
     }
   }
-  return { date: base, gap: iv, moved: false, reason: `마지막 왁싱 후 ${iv}일 (술자리를 피할 날이 없어 기본값)`, warn: true };
+  return { date: base, gap: iv, moved: false, reason: `마지막 왁싱 후 ${iv}일 (술자리·휴무를 피할 날이 없어 기본값)`, warn: true };
 }
 
 // 어떤 날짜가 속한 왁싱 주기
@@ -142,6 +175,23 @@ function drinkRisk(st) {
   return { lv: 'ok', msg: `왁싱 후 ${st.d !== null ? dLabel(st.d) : ''} — 술자리 괜찮은 시기예요. 아래 요령만 지켜 주세요.` };
 }
 
+/* ---------- 피부 트러블 ---------- */
+const SKIN = [
+  { id: 'red', label: '붉은기·화끈거림', lv: 'warn' },
+  { id: 'sting', label: '따가움·가려움', lv: 'warn' },
+  { id: 'bump', label: '오돌토돌(좁쌀)', lv: 'warn' },
+  { id: 'ingrown', label: '인그로운', lv: 'warn' },
+  { id: 'dry', label: '건조·당김', lv: 'info' },
+  { id: 'pus', label: '고름·노란 머리', lv: 'danger' },
+  { id: 'pain', label: '열감·심한 통증', lv: 'danger' },
+  { id: 'blister', label: '물집·진물', lv: 'danger' },
+  { id: 'dark', label: '색이 갑자기 짙어짐', lv: 'danger' },
+];
+const skinOf = k => S.skin[k] || [];
+const skinLv = k => { const ids = skinOf(k); if (!ids.length) return null;
+  return ids.some(i => (SKIN.find(x => x.id === i) || {}).lv === 'danger') ? 'danger' : 'warn'; };
+function streak(k, id) { let n = 0; for (let t = k; skinOf(t).includes(id); t = addDays(t, -1)) n++; return n; }
+
 /* ---------- 달력 태그 ---------- */
 function tags(st) {
   const t = [];
@@ -156,6 +206,7 @@ function tags(st) {
   }
   if (st.drink) { const r = drinkRisk(st); t.push(['술', r && r.lv === 'danger' ? 'bad' : 'drink']); }
   if (st.toNext === 1 && st.stage === 'pre' && !st.drink) t.push(['술✕', 'pre']);
+  const sl = skinLv(st.k); if (sl) t.unshift(['트러블', sl === 'danger' ? 'bad' : 'skin']);
   return t;
 }
 
@@ -270,7 +321,46 @@ function careOf(k) {
   if (st.stage !== 'none' && st.toNext !== null && st.toNext > 3) {
     notes.push(`다음 왁싱${st.c.isRec ? ' 추천일' : ''}: ${fmt(st.c.next)} (${st.toNext}일 뒤)`);
   }
-  return { st, title, M, E, avoid, notes, alerts };
+  // 피부 트러블 반영
+  const sk = skinOf(k);
+  let noMask = false;
+  if (sk.length && st.stage !== 'none') {
+    const has = id => sk.includes(id);
+    const active = s => /1번|2번|마스크|에센스|슈가스크럽|세라비/.test(s[0]);
+    const ensure3 = () => {
+      if (!E.some(e => /3번/.test(e[0]))) E.push([P3, '']);
+      E.forEach((e, i) => { if (/1번/.test(e[1]) && !E.some(x => /1번/.test(x[0]))) E[i] = [e[0], '']; });
+    };
+    if (has('pus') || has('pain') || has('blister')) {
+      alerts.unshift({ lv: 'danger', msg: '고름·열감·물집은 감염이나 화상일 수 있어요. 1번·2번·마스크를 모두 멈추고, 그 부위는 짜거나 뜯지 말고 피부과 진료를 받으세요.' });
+      M.length = 0; E.length = 0;
+      M.push(['문제 부위는 건드리지 않기, 헐렁한 옷 입기', '']);
+      E.push(['미지근한 물로 가볍게 씻고 톡톡 두드려 말리기', '']);
+      E.push(['문제 부위에는 아무것도 바르지 않기', '괜찮은 부위만 3번']);
+      E.push(['피부과 진료 예약하기', '']);
+      avoid.push('1번·2번·마스크', '짜거나 뜯기', '술·운동·사우나');
+      noMask = true;
+    } else {
+      if (has('red') || has('sting')) {
+        alerts.unshift({ lv: 'warn', msg: '붉은기·따가움이 있는 날은 1번·2번·마스크를 쉬고 3번만 바르세요. 시원하게 두고 꽉 끼는 옷은 피하세요.' });
+        for (let i = E.length - 1; i >= 0; i--) if (active(E[i])) E.splice(i, 1);
+        ensure3(); avoid.push('1번·2번·마스크 (붉은기·따가움)'); noMask = true;
+      }
+      if (has('bump') || has('ingrown')) {
+        alerts.push({ lv: 'warn', msg: '오돌토돌·인그로운은 짜거나 파내지 마세요. 그 부위는 문지르지 말고 3번으로 진정시키세요. 붓거나 고름이 생기면 피부과로.' });
+        avoid.push('트러블 부위 짜기·문지르기·스크럽');
+      }
+      if (has('dry')) {
+        alerts.push({ lv: 'info', msg: '건조·당김: 3번을 아침·저녁 넉넉히 바르고, 오늘은 2번을 쉬세요.' });
+        for (let i = E.length - 1; i >= 0; i--) if (/2번|슈가스크럽|세라비/.test(E[i][0])) E.splice(i, 1);
+        ensure3();
+      }
+    }
+    if (has('dark')) alerts.unshift({ lv: 'danger', msg: '색이 갑자기 짙어지거나 모양이 불규칙해지고 커지면 단순 착색이 아닐 수 있어요. 그 부위엔 1·2번을 바르지 말고 피부과 진료를 받으세요.' });
+    const long = ['red', 'sting', 'bump', 'ingrown'].filter(id => has(id) && streak(k, id) >= 3);
+    if (long.length) alerts.unshift({ lv: 'danger', msg: `${long.map(id => SKIN.find(x => x.id === id).label).join(', ')} 증상이 3일 넘게 이어지고 있어요. 피부과 진료를 받아 보세요.` });
+  }
+  return { st, title, M, E, avoid, notes, alerts, noMask };
 }
 
 /* ---------- 렌더: 플래너 ---------- */
@@ -327,7 +417,7 @@ function renderCalendar() {
     const k = keyOf(d);
     if (i >= 35 && d.getMonth() !== viewMonth.getMonth()) break;
     const st = stageOf(k);
-    const cls = ['cell', d.getMonth() !== viewMonth.getMonth() ? 'out' : '', k === t ? 'today' : '', d.getDay() === 0 ? 'sun' : '', d.getDay() === 6 ? 'sat' : ''].join(' ');
+    const cls = ['cell', d.getMonth() !== viewMonth.getMonth() ? 'out' : '', k === t ? 'today' : '', k < t ? 'past' : '', d.getDay() === 0 ? 'sun' : '', d.getDay() === 6 ? 'sat' : ''].join(' ');
     const tg = tags(st).slice(0, 3).map(x => `<i class="tag ${x[1]}">${x[0]}</i>`).join('');
     const dd = st.d !== null && st.d >= 0 && st.d <= 40 && st.stage !== 'none' ? `<span class="d">${dLabel(st.d)}</span>` : '<span class="d">&nbsp;</span>';
     html += `<div class="${cls}" data-k="${k}"><span class="n">${d.getDate()}</span>${dd}${tg}</div>`;
@@ -355,8 +445,12 @@ function openSheet(k) {
       ${isW ? `<label class="time-in">왁싱 시간 <input type="time" id="waxTime" step="1800" value="${esc(S.waxes[k].time || '')}"></label>` : ''}
       ${brief.length ? `<ul>${brief.map(b => `<li>${esc(b)}</li>`).join('')}</ul>` : ''}
       <div class="btn-row"><button class="btn" id="sheetDetail">이 날 케어 자세히</button><button class="btn gray" id="sheetClose">닫기</button></div>`;
-    sheet.querySelector('#tgWax').onclick = () => { if (S.waxes[k]) delete S.waxes[k]; else S.waxes[k] = { time: '' }; save(); renderAll(); draw(); };
-    sheet.querySelector('#tgDrink').onclick = () => { if (S.drinks[k]) delete S.drinks[k]; else S.drinks[k] = true; scrubCache.clear(); save(); renderAll(); draw(); };
+    sheet.querySelector('#tgWax').onclick = () => {
+      remember(S.waxes[k] ? `${fmt(k)} 왁싱 표시를 지웠어요` : `${fmt(k)}을 왁싱한 날로 표시했어요`);
+      if (S.waxes[k]) delete S.waxes[k]; else S.waxes[k] = { time: '' }; save(); renderAll(); draw(); };
+    sheet.querySelector('#tgDrink').onclick = () => {
+      remember(S.drinks[k] ? `${fmt(k)} 술자리를 지웠어요` : `${fmt(k)}을 술자리로 표시했어요`);
+      if (S.drinks[k]) delete S.drinks[k]; else S.drinks[k] = true; scrubCache.clear(); save(); renderAll(); draw(); };
     const ti = sheet.querySelector('#waxTime'); if (ti) ti.onchange = () => { S.waxes[k].time = ti.value; save(); renderAll(); };
     sheet.querySelector('#sheetDetail').onclick = () => { closeSheet(); dayView = k; switchTab('today'); };
     sheet.querySelector('#sheetClose').onclick = closeSheet;
@@ -389,9 +483,10 @@ function renderToday() {
   } else {
     if (cr.M.length) html += `<div class="card"><h2>☀️ 아침</h2>${stepList(cr.M, 'm')}</div>`;
     if (cr.E.length) html += `<div class="card"><h2>🌙 ${st.stage === 'wax' || st.stage === 'rec' ? '왁싱 전후 · 저녁' : '저녁'}</h2>${stepList(cr.E, 'e')}
-      ${st.mask && S.settings.maskLeft > 0 ? `<button class="btn ghost mask-btn" id="maskBtn">${S.maskUsed[k] ? '✓ 오늘 마스크 사용함 (취소)' : `마스크 사용함 (남은 ${S.settings.maskLeft}장)`}</button>` : ''}
-      ${st.mask && S.maskUsed[k] && S.settings.maskLeft === 0 ? '' : ''}</div>`;
+      ${st.mask && !cr.noMask && (S.settings.maskLeft > 0 || S.maskUsed[k]) ? `<button class="btn ghost mask-btn" id="maskBtn">${S.maskUsed[k] ? '✓ 오늘 마스크 사용함 (취소)' : `마스크 사용함 (남은 ${S.settings.maskLeft}장)`}</button>` : ''}
+</div>`;
     if (cr.avoid.length) html += `<div class="card"><h2>🚫 오늘 하지 말 것</h2><ul class="plain avoid">${cr.avoid.map(a => `<li>${esc(a)}</li>`).join('')}</ul></div>`;
+    html += skinCard(k);
     if (cr.notes.length) html += `<div class="card"><h2>📝 참고</h2><ul class="plain">${cr.notes.map(a => `<li>${esc(a)}</li>`).join('')}</ul></div>`;
   }
   html += generalCautions();
@@ -403,13 +498,34 @@ function renderToday() {
     S.done[k] = [...set]; if (!S.done[k].length) delete S.done[k];
     save(); renderToday();
   });
+  body.querySelectorAll('[data-skin]').forEach(b => b.onclick = () => {
+    const id = b.dataset.skin, set = new Set(skinOf(k));
+    const lab = SKIN.find(x => x.id === id).label;
+    remember(set.has(id) ? `${lab} 기록을 지웠어요` : `${lab} 기록했어요`);
+    set.has(id) ? set.delete(id) : set.add(id);
+    if (set.size) S.skin[k] = [...set]; else delete S.skin[k];
+    save(); renderAll();
+  });
+  const sc = document.getElementById('skinClear');
+  if (sc) sc.onclick = () => { remember('피부 기록을 지웠어요'); delete S.skin[k]; save(); renderAll(); };
   const mb = document.getElementById('maskBtn');
   if (mb) mb.onclick = () => {
+    remember(S.maskUsed[k] ? '마스크 사용을 취소했어요' : '마스크 사용을 기록했어요');
     if (S.maskUsed[k]) { delete S.maskUsed[k]; S.settings.maskLeft++; }
     else { S.maskUsed[k] = true; S.settings.maskLeft = Math.max(0, S.settings.maskLeft - 1); }
     save(); renderAll();
   };
   const tp = document.getElementById('toPlanner'); if (tp) tp.onclick = () => switchTab('planner');
+}
+
+function skinCard(k) {
+  const on = new Set(skinOf(k));
+  const prev = skinOf(addDays(k, -1));
+  const ask = !on.size && prev.length ? `<p class="hint" style="margin:0 0 6px">어제 ${prev.map(i => SKIN.find(x => x.id === i).label).join(', ')} — 오늘은 어때요?</p>` : '';
+  return `<div class="card skin-card"><h2>🩺 피부 상태 체크</h2>${ask}
+    <div class="chips">${SKIN.map(x => `<button class="chip ${on.has(x.id) ? 'on' : ''} ${x.lv === 'info' ? 'info' : ''}" data-skin="${x.id}">${x.label}</button>`).join('')}</div>
+    ${on.size ? '<button class="link-btn" id="skinClear" style="margin:10px 0 0">괜찮아졌어요 (모두 지우기)</button>' : '<p class="hint">해당하는 게 있으면 눌러 주세요. 오늘 케어가 그에 맞게 바뀌어요.</p>'}
+  </div>`;
 }
 
 function generalCautions() {
@@ -428,9 +544,11 @@ function generalCautions() {
 }
 
 /* ---------- 렌더: 예약 ---------- */
-function slotTimes() {
-  const [oh, om] = (S.settings.open || '10:00').split(':').map(Number);
-  const [ch, cm] = (S.settings.close || '23:00').split(':').map(Number);
+function slotTimes(k) {
+  if (isClosed(k)) return [];
+  const h = S.settings.hours[wd(k)];
+  const [oh, om] = (h.open || '10:00').split(':').map(Number);
+  const [ch, cm] = (h.close || '23:00').split(':').map(Number);
   const step = Number(S.settings.slotMin) || 60;
   const out = [];
   for (let m = oh * 60 + om; m < ch * 60 + cm; m += step) out.push(`${pad(Math.floor(m / 60))}:${pad(m % 60)}`);
@@ -450,9 +568,8 @@ function candidates() {
 
 function renderBooking() {
   document.getElementById('naverUrl').value = S.settings.naverUrl || '';
-  document.getElementById('openTime').value = S.settings.open;
-  document.getElementById('closeTime').value = S.settings.close;
   document.getElementById('slotMin').value = String(S.settings.slotMin);
+  renderHours();
   const t = todayKey();
   document.getElementById('candDate').min = t;
   const list = document.getElementById('candList');
@@ -461,12 +578,13 @@ function renderBooking() {
     list.innerHTML = `<div class="card"><p class="hint" style="margin:0">후보 날짜가 없어요. 플래너에 마지막 왁싱 날짜를 입력하면 추천일이 자동으로 들어와요.</p></div>`;
     return;
   }
-  const times = slotTimes();
   list.innerHTML = cands.map(([k, types]) => {
+    const times = slotTimes(k);
     const sl = S.slots[k] || { s: {} };
     const last = waxList().filter(w => w < k).pop();
     const gap = last ? diff(last, k) : null;
     const warns = [];
+    if (isClosed(k)) warns.push('왁싱샵 휴무일이에요');
     if (gap !== null && gap < 21) warns.push(`마지막 왁싱 후 ${gap}일이라 털이 덜 자랐을 수 있어요`);
     if (isDrink(addDays(k, -1))) warns.push(`전날(${fmt(addDays(k, -1))}) 술자리가 있어요`);
     [0, 1, 2].forEach(o => { if (isDrink(addDays(k, o))) warns.push(`${o === 0 ? '당일' : 'D+' + o}(${fmt(addDays(k, o))}) 술자리와 겹쳐요`); });
@@ -484,7 +602,7 @@ function renderBooking() {
         <a class="btn ${S.settings.naverUrl ? '' : 'disabled'}" ${S.settings.naverUrl ? `href="${esc(S.settings.naverUrl)}" target="_blank" rel="noopener"` : 'aria-disabled="true"'} data-open="${k}">네이버 예약 열기</a>
       </div>
       <p class="hint">예약 페이지에서 <b>${fmt(k)}</b>을 고르고, 확인한 시간을 아래에 눌러 표시하세요. (한 번: 가능 · 두 번: 마감 · 세 번: 지움)</p>
-      <div class="slots">${times.map(h => `<button class="slot ${sl.s[h] || ''} ${sl.pick === h ? 'pick' : ''}" data-h="${h}">${h}</button>`).join('')}</div>
+      <div class="slots">${times.length ? '' : '<p class="hint" style="grid-column:1/-1;margin:0">휴무일이라 시간표가 없어요.</p>'}${times.map(h => `<button class="slot ${sl.s[h] || ''} ${sl.pick === h ? 'pick' : ''}" data-h="${h}">${h}</button>`).join('')}</div>
       <div class="slot-legend"><span>초록: 가능</span><span>회색 줄: 마감</span><span>흰색: 미확인</span></div>
       <div class="checked ${stale ? 'stale' : ''}">${checked ? `확인: ${checked.getMonth() + 1}/${checked.getDate()} ${pad(checked.getHours())}:${pad(checked.getMinutes())}${stale ? ' · 하루 넘게 지났어요. 다시 확인하세요' : ''}` : '아직 확인 기록 없음'}${free.length ? ` · 가능 ${free.length}개` : ''}</div>
       <input class="cand-note" placeholder="메모 (예: 담당 원장님, 가격)" value="${esc(sl.note || '')}" data-note="${k}">
@@ -519,9 +637,111 @@ function renderBooking() {
     const k = b.dataset.book; const sel = list.querySelector(`[data-pickset="${k}"]`);
     const h = sel ? sel.value : '';
     if (!confirm(`${fmtLong(k)} ${h} 왁싱 예정으로 플래너에 등록할까요?\n(네이버 예약은 따로 완료해야 해요)`)) return;
+    remember(`${fmt(k)} ${h} 왁싱 예정으로 등록했어요`);
     S.waxes[k] = { time: h }; (S.slots[k] || (S.slots[k] = { s: {} })).pick = h;
     save(); renderAll();
   });
+}
+
+function renderHours() {
+  const box = document.getElementById('hoursBox');
+  const H = S.settings.hours;
+  const order = [1, 2, 3, 4, 5, 6, 0];
+  box.innerHTML = order.map(i => `<span class="wd">${WD[i]}</span>
+    <label class="off"><input type="checkbox" data-off="${i}" ${H[i].off ? 'checked' : ''}>휴무</label>
+    <input type="time" step="1800" data-open="${i}" value="${H[i].open}" ${H[i].off ? 'disabled' : ''}>
+    <input type="time" step="1800" data-close="${i}" value="${H[i].close}" ${H[i].off ? 'disabled' : ''}>`).join('');
+  box.querySelectorAll('[data-off]').forEach(c => c.onchange = () => { H[c.dataset.off].off = c.checked; save(); renderAll(); });
+  box.querySelectorAll('[data-open]').forEach(c => c.onchange = () => { H[c.dataset.open].open = c.value || '10:00'; save(); renderBooking(); });
+  box.querySelectorAll('[data-close]').forEach(c => c.onchange = () => { H[c.dataset.close].close = c.value || '23:00'; save(); renderBooking(); });
+  const cl = document.getElementById('closedList');
+  const t = todayKey();
+  S.settings.closedDates = S.settings.closedDates.filter(d => d >= addDays(t, -60)).sort();
+  cl.innerHTML = S.settings.closedDates.filter(d => d >= t).map(d => `<button class="chip x" data-rmclosed="${d}">${fmt(d)} ✕</button>`).join('') || '<span class="hint" style="margin:0">없음</span>';
+  cl.querySelectorAll('[data-rmclosed]').forEach(b => b.onclick = () => {
+    S.settings.closedDates = S.settings.closedDates.filter(x => x !== b.dataset.rmclosed); save(); renderAll(); });
+}
+
+/* ---------- 테마 ---------- */
+const darkMQ = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+function applyTheme() {
+  const pref = S.settings.theme || 'auto';
+  const dark = pref === 'dark' || (pref === 'auto' && darkMQ && darkMQ.matches);
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  const tc = document.getElementById('themeColor'); if (tc) tc.content = dark ? '#0f1115' : '#f5f6f8';
+  const C = window.Capacitor, SB = C && C.Plugins && C.Plugins.SystemBars;
+  if (SB && SB.setStyle) SB.setStyle({ style: dark ? 'DARK' : 'LIGHT' }).catch(() => {});
+}
+
+/* ---------- 알림 (앱에서만) ---------- */
+const nativeLN = () => {
+  const C = window.Capacitor;
+  return C && C.isNativePlatform && C.isNativePlatform() && C.Plugins && C.Plugins.LocalNotifications ? C.Plugins.LocalNotifications : null;
+};
+let notifyTimer = null;
+function queueNotify() { clearTimeout(notifyTimer); notifyTimer = setTimeout(scheduleNotify, 800); }
+const short = s => s.replace(P1, '1번 세럼').replace(P3, '3번 크림').replace(MASK, '마스크');
+function notifPlan(days = 21) {
+  const out = [];
+  const t = todayKey();
+  const N = S.settings.notify;
+  for (let i = 0; i < days; i++) {
+    const k = addDays(t, i);
+    const cr = careOf(k), st = cr.st;
+    if (st.stage === 'none') continue;
+    const D = st.d !== null ? dLabel(st.d) + ' · ' : '';
+    const danger = cr.alerts.filter(a => a.lv === 'danger').map(a => a.msg)[0];
+    // 아침
+    let mt = `${D}${cr.title}`, mb = cr.M.map(m => short(m[0])).join(' / ');
+    if (st.stage === 'wax') { mt = `오늘 왁싱${S.waxes[k] && S.waxes[k].time ? ' ' + S.waxes[k].time : ''}`; mb = '왁싱 부위에 아무것도 바르지 않기. 샤워는 미리, 무봉제 드로즈'; }
+    if (st.stage === 'pre' && st.toNext === 3) mt = '오늘부터 1·2번 중단 (왁싱 3일 전)';
+    if (st.c.isRec && st.c.next && diff(k, st.c.next) === 7) mb += ` · 추천 왁싱일 ${fmt(st.c.next)} 1주 전 — 예약 확인하세요`;
+    if (st.drink) mb += ' · 오늘 술자리: 외출 전 3번 얇게';
+    if (danger) mb = '⚠ ' + danger;
+    out.push({ k, slot: 0, time: N.morning, title: mt, body: mb });
+    // 저녁
+    let et = `저녁 케어 · ${cr.title}`, eb = cr.E.map(e => short(e[0])).join(' → ');
+    if (st.toNext === 1 && !st.drink) et = `내일 왁싱 — 오늘은 술 X · 3번만`;
+    if (st.toNext === 1 && st.drink) et = '⚠ 내일 왁싱인데 오늘 술자리예요';
+    if (st.drink && st.toNext !== 1) et = `귀가 후 케어 · ${cr.title}`;
+    out.push({ k, slot: 1, time: N.evening, title: et, body: eb || '3번 크림' });
+  }
+  return out;
+}
+async function scheduleNotify() {
+  const LN = nativeLN();
+  if (!LN) return;
+  try {
+    const pend = await LN.getPending();
+    if (pend.notifications && pend.notifications.length) await LN.cancel({ notifications: pend.notifications.map(n => ({ id: n.id })) });
+    if (!S.settings.notify.on) return;
+    let perm = await LN.checkPermissions();
+    if (perm.display !== 'granted') perm = await LN.requestPermissions();
+    if (perm.display !== 'granted') return;
+    const now = Date.now();
+    const list = notifPlan().map(n => {
+      const [y, m, d] = n.k.split('-').map(Number);
+      const [hh, mm] = (n.time || (n.slot ? '22:00' : '08:00')).split(':').map(Number);
+      const at = new Date(y, m - 1, d, hh, mm, 0);
+      return { id: (y * 10000 + m * 100 + d) * 10 + n.slot, title: n.title, body: n.body,
+        largeBody: n.body, schedule: { at: at.toISOString(), allowWhileIdle: true }, at };
+    }).filter(n => n.at.getTime() > now).map(({ at, ...n }) => n);
+    if (list.length) await LN.schedule({ notifications: list });
+  } catch (e) { console.warn('알림 예약 실패', e); }
+}
+
+/* ---------- 백업 코드 ---------- */
+function showCode(text, editable) {
+  const box = document.getElementById('codeBox');
+  box.hidden = false; box.value = text; box.readOnly = !editable;
+  document.getElementById('applyCodeBtn').hidden = !editable;
+  if (!editable) { box.focus(); box.select(); }
+}
+function importData(d) {
+  if (!d || typeof d !== 'object' || !d.waxes) throw new Error('WaxP 백업이 아니에요');
+  if (!confirm('지금 데이터를 백업 내용으로 바꿀까요?')) return false;
+  localStorage.setItem(KEY, JSON.stringify(d)); load(); scrubCache.clear(); save(); renderAll();
+  return true;
 }
 
 /* ---------- 설정 ---------- */
@@ -529,6 +749,14 @@ function renderSettings() {
   document.getElementById('setInterval').value = S.settings.interval;
   document.getElementById('setProduct2').value = S.settings.product2;
   document.getElementById('setMask').value = S.settings.maskLeft;
+  document.getElementById('setTheme').value = S.settings.theme || 'auto';
+  document.getElementById('setNotify').checked = !!S.settings.notify.on;
+  document.getElementById('setMorning').value = S.settings.notify.morning;
+  document.getElementById('setEvening').value = S.settings.notify.evening;
+  document.getElementById('notifyHint').textContent = nativeLN()
+    ? '앞으로 3주치 알림을 예약해요. 앱을 열 때마다 새로 맞춰져요.'
+    : '알림은 휴대폰에 설치한 WaxP 앱(APK)에서만 와요.';
+  document.getElementById('nativeNotifyBtns').hidden = !nativeLN();
   const box = document.getElementById('setScrubDays');
   box.innerHTML = WD.map((n, i) => `<label class="${S.settings.scrubDays.includes(i) ? 'on' : ''}"><input type="checkbox" value="${i}" ${S.settings.scrubDays.includes(i) ? 'checked' : ''}>${n}</label>`).join('');
   box.querySelectorAll('input').forEach(cb => cb.onchange = () => {
@@ -558,10 +786,50 @@ function bindStatic() {
     if (v && !/^https:\/\//.test(v)) { alert('https:// 로 시작하는 링크를 넣어 주세요.'); return; }
     S.settings.naverUrl = v; save(); renderBooking();
   };
-  const hrs = () => { S.settings.open = document.getElementById('openTime').value || '10:00';
-    S.settings.close = document.getElementById('closeTime').value || '23:00';
-    S.settings.slotMin = Number(document.getElementById('slotMin').value) || 60; save(); renderBooking(); };
-  ['openTime', 'closeTime', 'slotMin'].forEach(id => document.getElementById(id).onchange = hrs);
+  document.getElementById('slotMin').onchange = e => { S.settings.slotMin = Number(e.target.value) || 60; save(); renderBooking(); };
+  document.getElementById('addClosed').onclick = () => {
+    const v = document.getElementById('closedDate').value; if (!v) return;
+    if (!S.settings.closedDates.includes(v)) S.settings.closedDates.push(v); save(); renderAll(); };
+  document.getElementById('setTheme').onchange = e => { S.settings.theme = e.target.value; save(); applyTheme(); };
+  if (darkMQ && darkMQ.addEventListener) darkMQ.addEventListener('change', applyTheme);
+  document.getElementById('setNotify').onchange = e => { S.settings.notify.on = e.target.checked; save(); };
+  document.getElementById('setMorning').onchange = e => { S.settings.notify.morning = e.target.value || '08:00'; save(); };
+  document.getElementById('setEvening').onchange = e => { S.settings.notify.evening = e.target.value || '22:00'; save(); };
+  document.getElementById('toastUndo').onclick = undo;
+  document.getElementById('testNotify').onclick = async () => {
+    const LN = nativeLN(); if (!LN) return;
+    let perm = await LN.checkPermissions();
+    if (perm.display !== 'granted') perm = await LN.requestPermissions();
+    if (perm.display !== 'granted') { alert('알림 권한이 꺼져 있어요. 휴대폰 설정 → 애플리케이션 → WaxP → 알림에서 켜 주세요.'); return; }
+    const at = new Date(Date.now() + 5000);
+    await LN.schedule({ notifications: [{ id: 1, title: 'WaxP 알림 테스트', body: '이렇게 아침·저녁 케어 알림이 와요.', schedule: { at: at.toISOString(), allowWhileIdle: true } }] });
+    alert('5초 뒤에 테스트 알림이 와요.');
+  };
+  document.getElementById('exactNotify').onclick = async () => {
+    const LN = nativeLN(); if (!LN) return;
+    try {
+      if (LN.changeExactNotificationSetting) await LN.changeExactNotificationSetting();
+      else alert('휴대폰 설정 → 애플리케이션 → WaxP → 알람 및 리마인더를 허용해 주세요.');
+    } catch { alert('휴대폰 설정 → 애플리케이션 → WaxP → 알람 및 리마인더를 허용해 주세요.'); }
+    queueNotify();
+  };
+  document.getElementById('copyCodeBtn').onclick = async () => {
+    const code = JSON.stringify(S);
+    let ok = false;
+    try { await navigator.clipboard.writeText(code); ok = true; } catch {}
+    showCode(code, false);
+    alert(ok ? '백업 코드를 복사했어요. 앱(또는 브라우저)에서 \'백업 코드 붙여넣기\'에 붙여넣으세요.' : '아래 코드를 길게 눌러 전체 선택 후 복사하세요.');
+  };
+  document.getElementById('pasteCodeBtn').onclick = async () => {
+    let txt = '';
+    try { txt = await navigator.clipboard.readText(); } catch {}
+    showCode(txt || '', true);
+    if (!txt) document.getElementById('codeBox').placeholder = '여기에 백업 코드를 붙여넣으세요';
+  };
+  document.getElementById('applyCodeBtn').onclick = () => {
+    try { if (importData(JSON.parse(document.getElementById('codeBox').value))) { document.getElementById('codeBox').hidden = true; document.getElementById('applyCodeBtn').hidden = true; } }
+    catch (err) { alert('불러오기 실패: ' + err.message); }
+  };
   document.getElementById('addCand').onclick = () => {
     const v = document.getElementById('candDate').value; if (!v) return;
     if (v < todayKey()) { alert('오늘 이후 날짜를 골라 주세요.'); return; }
@@ -569,6 +837,9 @@ function bindStatic() {
   };
 
   document.getElementById('exportBtn').onclick = () => {
+    if (nativeLN() || (window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform())) {
+      document.getElementById('copyCodeBtn').click(); return;
+    }
     const blob = new Blob([JSON.stringify(S, null, 2)], { type: 'application/json' });
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `waxp-backup-${todayKey()}.json`; a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
@@ -576,18 +847,15 @@ function bindStatic() {
   document.getElementById('importFile').onchange = e => {
     const f = e.target.files[0]; if (!f) return;
     f.text().then(txt => {
-      const d = JSON.parse(txt);
-      if (!d || typeof d !== 'object' || !d.waxes) throw new Error('WaxP 백업 파일이 아니에요');
-      if (!confirm('지금 데이터를 백업 내용으로 바꿀까요?')) return;
-      localStorage.setItem(KEY, JSON.stringify(d)); load(); scrubCache.clear(); renderAll();
+      importData(JSON.parse(txt));
     }).catch(err => alert('불러오기 실패: ' + err.message)).finally(() => { e.target.value = ''; });
   };
   document.getElementById('resetBtn').onclick = () => {
     if (!confirm('모든 기록(왁싱·술자리·예약 체크)을 지울까요? 되돌릴 수 없어요.')) return;
-    S = fresh(); save(); scrubCache.clear(); renderAll();
+    remember('모두 지웠어요'); S = fresh(); save(); scrubCache.clear(); renderAll();
   };
   document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet(); });
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) renderAll(); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { renderAll(); queueNotify(); } });
 }
 
 function switchTab(name) {
@@ -604,7 +872,8 @@ function renderAll() {
   renderSummary(); renderCalendar(); renderToday(); renderBooking(); renderSettings();
 }
 
-load(); bindStatic(); renderAll();
+load(); applyTheme(); bindStatic(); renderAll(); queueNotify();
+document.addEventListener('resume', () => { renderAll(); queueNotify(); });
 // 테스트용 노출
-window.__waxp = { careOf, stageOf, recommend, cycle, get S() { return S; }, renderAll };
+window.__waxp = { careOf, stageOf, recommend, cycle, notifPlan, get S() { return S; }, renderAll };
 })();

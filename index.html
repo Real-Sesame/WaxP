@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#2f6fd6">
+<meta name="theme-color" content="#f5f6f8" id="themeColor">
+<meta name="color-scheme" content="light dark">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="WaxP">
 <title>WaxP · 왁싱 플래너</title>
@@ -60,12 +61,37 @@
       <label class="row">남은 바자즐링 마스크
         <input type="number" id="setMask" min="0" max="20" step="1">
       </label>
+      <label class="row">화면 테마
+        <select id="setTheme">
+          <option value="auto">휴대폰 설정 따르기</option>
+          <option value="light">밝게</option>
+          <option value="dark">어둡게</option>
+        </select>
+      </label>
+      <div class="row col">
+        <label class="switch-row"><input type="checkbox" id="setNotify"> 케어 알림 받기</label>
+        <div class="inline three" style="width:100%">
+          <label>아침<input type="time" id="setMorning" step="300"></label>
+          <label>저녁<input type="time" id="setEvening" step="300"></label>
+        </div>
+        <p class="hint" id="notifyHint"></p>
+        <div class="btn-row" id="nativeNotifyBtns" hidden>
+          <button class="btn gray" id="testNotify">알림 테스트</button>
+          <button class="btn gray" id="exactNotify">정확한 시간에 받기</button>
+        </div>
+      </div>
       <div class="btn-row">
         <button class="btn" id="exportBtn">백업 내보내기</button>
-        <label class="btn">백업 불러오기<input type="file" id="importFile" accept="application/json" hidden></label>
+        <label class="btn">파일 불러오기<input type="file" id="importFile" accept="application/json,.json" hidden></label>
       </div>
+      <div class="btn-row">
+        <button class="btn gray" id="copyCodeBtn">백업 코드 복사</button>
+        <button class="btn gray" id="pasteCodeBtn">백업 코드 붙여넣기</button>
+      </div>
+      <textarea id="codeBox" class="code-box" hidden spellcheck="false"></textarea>
+      <button class="btn ghost" id="applyCodeBtn" hidden>이 코드로 불러오기</button>
       <button class="btn danger" id="resetBtn">전체 초기화</button>
-      <p class="hint">입력한 내용은 이 휴대폰 브라우저에만 저장돼요. 브라우저 기록을 지우기 전에 백업해 두세요.</p>
+      <p class="hint">입력한 내용은 이 기기에만 저장돼요. 브라우저에서 앱으로 옮길 때는 '백업 코드 복사' → 앱에서 '백업 코드 붙여넣기'.</p>
     </details>
   </section>
 
@@ -93,12 +119,16 @@
       </div>
       <p class="hint">네이버 지도에서 왁싱샵 → 예약 → 공유 → 링크 복사 후 붙여넣기. 빈 시간은 자동으로 불러올 수 없어서, 예약 페이지에서 확인한 뒤 아래 시간표에 직접 체크해요.</p>
       <details class="mini">
-        <summary>영업시간 설정</summary>
-        <div class="inline three">
-          <label>시작<input type="time" id="openTime" step="1800"></label>
-          <label>끝<input type="time" id="closeTime" step="1800"></label>
-          <label>간격<select id="slotMin"><option value="30">30분</option><option value="60">1시간</option></select></label>
+        <summary>영업시간 · 휴무일 설정</summary>
+        <div class="hours" id="hoursBox"></div>
+        <label class="row">예약 시간 간격
+          <select id="slotMin"><option value="30">30분</option><option value="60">1시간</option></select>
+        </label>
+        <div class="row col">임시 휴무일
+          <div class="inline" style="width:100%"><input type="date" id="closedDate"><button class="btn gray" id="addClosed">추가</button></div>
+          <div class="chips" id="closedList"></div>
         </div>
+        <p class="hint">휴무일에는 추천 왁싱일을 잡지 않아요.</p>
       </details>
     </div>
 
@@ -120,6 +150,7 @@
   <button data-tab="booking"><span>🗓️</span>예약</button>
 </nav>
 
+<div class="toast" id="toast" hidden><span id="toastMsg"></span><button id="toastUndo">되돌리기</button></div>
 <div class="sheet-back" id="sheetBack" hidden></div>
 <div class="sheet" id="sheet" hidden></div>
 

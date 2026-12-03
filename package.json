@@ -1,0 +1,18 @@
+{
+  "name": "waxp",
+  "version": "1.0.0",
+  "private": true,
+  "description": "WaxP 왁싱 플래너 (웹 + 안드로이드 앱)",
+  "scripts": {
+    "build": "node scripts/copy-www.mjs",
+    "sync": "npm run build && npx cap sync android"
+  },
+  "dependencies": {
+    "@capacitor/android": "^9.0.0",
+    "@capacitor/core": "^9.0.0",
+    "@capacitor/local-notifications": "^9.0.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^9.0.0"
+  }
+}

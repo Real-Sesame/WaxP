@@ -29,7 +29,7 @@
 
 ## 안드로이드 앱 (APK)
 
-main 브랜치에 올릴 때마다 GitHub Actions가 APK를 만들어 릴리스에 올립니다.
+마인 브랜치에 올릴 때마다 GitHub Actions가 APK를 만들어 릴리스에 올립니다.
 
 - 최신 APK: https://github.com/Real-Sesame/WaxP/releases/latest/download/WaxP.apk
 - 처음 설치할 때 "출처를 알 수 없는 앱 설치"를 허용해야 합니다.

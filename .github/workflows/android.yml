@@ -2,7 +2,7 @@ name: Android APK
 
 on:
   push:
-    branches: [main]
+    branches: [main, 마인]
   workflow_dispatch:
 
 permissions:
@@ -30,6 +30,8 @@ jobs:
           cache: gradle
 
       - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
 
       - name: 웹 파일 준비 + 안드로이드 동기화
         run: |

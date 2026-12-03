@@ -7,6 +7,8 @@ def junitVersion = rootProject.ext.junitVersion
 def androidxJunitVersion = rootProject.ext.androidxJunitVersion
 def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
 
+def waxpBuildNumber = (System.getenv("GITHUB_RUN_NUMBER") ?: "1") as Integer
+
 android {
     namespace = "io.github.realsesame.waxp"
     compileSdk = rootProject.ext.compileSdkVersion
@@ -14,8 +16,8 @@ android {
         applicationId "io.github.realsesame.waxp"
         minSdkVersion rootProject.ext.minSdkVersion
         // GitHub Actions 빌드 번호로 버전을 올려서 덮어쓰기 설치가 되게 함
-        versionCode (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInteger()
-        versionName "1.0." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")
+        versionCode waxpBuildNumber
+        versionName "1.0.${waxpBuildNumber}"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -37,7 +39,9 @@ android {
     }
     buildTypes {
         release {
-            signingConfig ksPath ? signingConfigs.waxp : signingConfigs.debug
+            if (ksPath) {
+                signingConfig signingConfigs.waxp
+            }
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }

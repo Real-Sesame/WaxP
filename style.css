@@ -150,3 +150,39 @@ input,select{border:1px solid var(--line);border-radius:10px;padding:8px 10px;ba
 .sheet ul{margin:6px 0;padding-left:18px;font-size:14px}
 .time-in{display:flex;gap:8px;align-items:center;margin-top:-2px;margin-bottom:8px;font-size:13px;color:var(--sub)}
 .btn.disabled{opacity:.4;pointer-events:none}
+
+/* 폴더블 커버 화면 등 아주 좁은 화면 */
+@media (max-width:370px){
+  main{padding:0 8px calc(90px + env(safe-area-inset-bottom))}
+  .card{padding:12px}
+  .cal-week,.cal-grid{gap:2px}
+  .cell{min-height:60px}
+  .tag{font-size:9px;padding:1px 3px}
+  .slots{grid-template-columns:repeat(3,1fr)}
+  .summary .v{font-size:14px}
+}
+
+/* 펼친 화면 (폴드 메인 화면, 태블릿) */
+@media (min-width:700px){
+  body{font-size:16px}
+  main{max-width:1040px;padding:0 20px calc(96px + env(safe-area-inset-bottom))}
+  .top{max-width:1040px;margin:0 auto}
+  #tab-planner.active{display:grid;grid-template-columns:minmax(280px,1fr) 2fr;grid-template-rows:auto 1fr;gap:14px;align-items:start}
+  #tab-planner .summary{grid-column:1;grid-row:1}
+  #tab-planner .settings{grid-column:1;grid-row:2}
+  #tab-planner .card:not(.summary):not(.settings){grid-column:2;grid-row:1 / span 2}
+  .cell{min-height:92px;padding:6px 3px;gap:3px}
+  .cell .n{font-size:15px}
+  .cell .d{font-size:11px}
+  .tag{font-size:12px;padding:2px 6px}
+  #dayBody{display:grid;grid-template-columns:1fr 1fr;gap:0 14px;align-items:start}
+  #dayBody .alert{grid-column:1 / -1}
+  #dayBody > .card:last-child{grid-column:1 / -1}
+  .day-nav,.link-btn{max-width:640px;margin-left:auto;margin-right:auto}
+  #tab-booking.active{display:grid;grid-template-columns:1fr 1fr;gap:0 14px;align-items:start}
+  #tab-booking #candList{grid-column:1 / -1;display:grid;grid-template-columns:1fr 1fr;gap:0 14px;align-items:start}
+  .slots{grid-template-columns:repeat(5,1fr)}
+  .tabbar{justify-content:center}
+  .tabbar button{flex:0 1 200px}
+  .sheet{max-width:640px}
+}

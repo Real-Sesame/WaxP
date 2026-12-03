@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#2f6fd6">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="WaxP">
+<title>WaxP · 왁싱 플래너</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <h1>WaxP</h1>
+  <span class="today-chip" id="todayChip"></span>
+</header>
+
+<main>
+  <!-- 플래너 -->
+  <section id="tab-planner" class="tab active">
+    <div class="card summary" id="summary"></div>
+
+    <div class="card">
+      <div class="cal-head">
+        <button class="icon-btn" id="prevMonth" aria-label="이전 달">‹</button>
+        <h2 id="monthLabel"></h2>
+        <button class="icon-btn" id="nextMonth" aria-label="다음 달">›</button>
+      </div>
+      <div class="cal-week"><span>일</span><span>월</span><span>화</span><span>수</span><span>목</span><span>금</span><span>토</span></div>
+      <div class="cal-grid" id="calGrid"></div>
+      <p class="hint">날짜를 누르면 왁싱한 날·술자리를 표시할 수 있어요.</p>
+      <div class="legend">
+        <span><i class="tag wax">왁싱</i></span>
+        <span><i class="tag rec">추천</i></span>
+        <span><i class="tag calm">3번만</i></span>
+        <span><i class="tag go">1+3</i></span>
+        <span><i class="tag scrub">2+3</i></span>
+        <span><i class="tag pre">중단</i></span>
+        <span><i class="tag drink">술</i></span>
+      </div>
+    </div>
+
+    <details class="card settings">
+      <summary>설정 · 백업</summary>
+      <label class="row">왁싱 간격 (일)
+        <input type="number" id="setInterval" min="21" max="42" step="1">
+      </label>
+      <label class="row">2번 각질 제품
+        <select id="setProduct2">
+          <option value="scrub">슈가스크럽</option>
+          <option value="sa">세라비 SA 스무딩 크림</option>
+        </select>
+      </label>
+      <div class="row col">2번 쓰는 요일 (주 1~2회 권장)
+        <div class="weekday-pick" id="setScrubDays"></div>
+      </div>
+      <label class="row">남은 바자즐링 마스크
+        <input type="number" id="setMask" min="0" max="20" step="1">
+      </label>
+      <div class="btn-row">
+        <button class="btn" id="exportBtn">백업 내보내기</button>
+        <label class="btn">백업 불러오기<input type="file" id="importFile" accept="application/json" hidden></label>
+      </div>
+      <button class="btn danger" id="resetBtn">전체 초기화</button>
+      <p class="hint">입력한 내용은 이 휴대폰 브라우저에만 저장돼요. 브라우저 기록을 지우기 전에 백업해 두세요.</p>
+    </details>
+  </section>
+
+  <!-- 오늘 -->
+  <section id="tab-today" class="tab">
+    <div class="day-nav">
+      <button class="icon-btn" id="dayPrev" aria-label="전날">‹</button>
+      <div class="day-title">
+        <h2 id="dayLabel"></h2>
+        <span id="dayStage" class="stage"></span>
+      </div>
+      <button class="icon-btn" id="dayNext" aria-label="다음날">›</button>
+    </div>
+    <button class="link-btn" id="dayToday">오늘로</button>
+    <div id="dayBody"></div>
+  </section>
+
+  <!-- 예약 -->
+  <section id="tab-booking" class="tab">
+    <div class="card">
+      <h2>네이버 예약 링크</h2>
+      <div class="inline">
+        <input type="url" id="naverUrl" placeholder="https://booking.naver.com/... 또는 naver.me/...">
+        <button class="btn" id="saveUrl">저장</button>
+      </div>
+      <p class="hint">네이버 지도에서 왁싱샵 → 예약 → 공유 → 링크 복사 후 붙여넣기. 빈 시간은 자동으로 불러올 수 없어서, 예약 페이지에서 확인한 뒤 아래 시간표에 직접 체크해요.</p>
+      <details class="mini">
+        <summary>영업시간 설정</summary>
+        <div class="inline three">
+          <label>시작<input type="time" id="openTime" step="1800"></label>
+          <label>끝<input type="time" id="closeTime" step="1800"></label>
+          <label>간격<select id="slotMin"><option value="30">30분</option><option value="60">1시간</option></select></label>
+        </div>
+      </details>
+    </div>
+
+    <div class="card">
+      <h2>후보 날짜 추가</h2>
+      <div class="inline">
+        <input type="date" id="candDate">
+        <button class="btn" id="addCand">추가</button>
+      </div>
+    </div>
+
+    <div id="candList"></div>
+  </section>
+</main>
+
+<nav class="tabbar">
+  <button data-tab="planner" class="active"><span>📅</span>플래너</button>
+  <button data-tab="today"><span>✅</span>오늘</button>
+  <button data-tab="booking"><span>🗓️</span>예약</button>
+</nav>
+
+<div class="sheet-back" id="sheetBack" hidden></div>
+<div class="sheet" id="sheet" hidden></div>
+
+<script src="app.js"></script>
+</body>
+</html>
